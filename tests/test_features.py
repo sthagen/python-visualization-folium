@@ -86,6 +86,66 @@ def test_topojson_non_collection_geometry_detail(detail_type):
     assert "name" in map_.get_root().render()
 
 
+@pytest.mark.parametrize(
+    "popup", [folium.GeoJsonPopup(fields=["name"]), Popup("hello"), "hello"]
+)
+def test_topojson_popup(popup):
+    """TopoJson accepts a popup, like GeoJson does."""
+    topology = {
+        "type": "Topology",
+        "objects": {
+            "shape": {
+                "type": "Polygon",
+                "arcs": [[0]],
+                "properties": {"name": "A"},
+            }
+        },
+        "arcs": [[[0, 0], [1, 0], [0, 1], [-1, -1]]],
+        "transform": {"scale": [1, 1], "translate": [0, 0]},
+    }
+
+    map_ = folium.Map()
+    topojson = folium.TopoJson(topology, "objects.shape", popup=popup).add_to(map_)
+
+    children = list(topojson._children.values())
+    assert len(children) == 1
+    assert isinstance(children[0], (folium.GeoJsonPopup, Popup))
+    assert f"{topojson.get_name()}.bindPopup(" in map_.get_root().render()
+
+
+@pytest.mark.parametrize("detail_type", [folium.GeoJsonPopup, folium.GeoJsonTooltip])
+@pytest.mark.parametrize(
+    "properties, fields",
+    [({"name": "A"}, ["name"]), (None, [])],
+    ids=["properties", "null-properties"],
+)
+def test_geojson_single_feature_detail(detail_type, properties, fields):
+    """GeoJson popup and tooltip support a single Feature, not only collections."""
+    feature = {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [0, 0]},
+        "properties": properties,
+    }
+
+    map_ = folium.Map()
+    geojson = folium.GeoJson(feature).add_to(map_)
+    detail_type(fields=fields).add_to(geojson)
+
+    rendered = map_.get_root().render()
+    assert all(field in rendered for field in fields)
+
+
+@pytest.mark.parametrize("detail_type", [folium.GeoJsonPopup, folium.GeoJsonTooltip])
+def test_geojson_geometry_detail_unknown_field(detail_type):
+    """A bare geometry has no properties, so any field is reported as missing."""
+    map_ = folium.Map()
+    geojson = folium.GeoJson({"type": "Point", "coordinates": [0, 0]}).add_to(map_)
+    detail_type(fields=["name"]).add_to(geojson)
+
+    with pytest.raises(AssertionError, match="The field name is not available"):
+        map_.get_root().render()
+
+
 @pytest.fixture
 def tmpl():
     yield ("""
@@ -232,6 +292,24 @@ def test_geojson_tooltip():
         ), "GeoJsonTooltip GeometryCollection test failed."
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_geojson_from_utf8_file(tmp_path, encoding):
+    data = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"name": "東京都", "alt": "Hämeenlinna"},
+                "geometry": {"type": "Point", "coordinates": [139.69, 35.69]},
+            }
+        ],
+    }
+    path = tmp_path / "data.geojson"
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding=encoding)
+
+    assert GeoJson(str(path)).data == data
+
+
 # GeoJsonMarker type validation.
 def test_geojson_marker():
     m = folium.Map([30.4, -97.5], zoom_start=10)
@@ -263,11 +341,19 @@ def test_geojson_find_identifier():
     assert geojson.data["features"][0]["id"] == "this-is-an-id"
 
     data_with_unique_properties = _create(
+        {"property_key": "some-value"},
+        {"property_key": "another-value"},
+    )
+    geojson = GeoJson(data_with_unique_properties)
+    assert geojson.find_identifier() == "feature.properties.property_key"
+
+    # Keys that aren't valid Javascript identifiers need bracket notation.
+    data_with_unique_properties = _create(
         {"property-key": "some-value"},
         {"property-key": "another-value"},
     )
     geojson = GeoJson(data_with_unique_properties)
-    assert geojson.find_identifier() == "feature.properties.property-key"
+    assert geojson.find_identifier() == 'feature.properties["property-key"]'
 
     data_with_unique_properties = _create(
         {"property-key": 42},
@@ -275,7 +361,7 @@ def test_geojson_find_identifier():
         {"property-key": "or a string"},
     )
     geojson = GeoJson(data_with_unique_properties)
-    assert geojson.find_identifier() == "feature.properties.property-key"
+    assert geojson.find_identifier() == 'feature.properties["property-key"]'
 
     # The test cases below have no id field or unique property,
     # so an id will be added to the data.
@@ -342,6 +428,35 @@ def test_geojson_find_identifier():
     geojson.convert_to_feature_collection()
     assert geojson.find_identifier() == "feature.id"
     assert geojson.data["features"][0]["id"] == "0"
+
+
+@pytest.mark.parametrize("key", ["Time (UTC)", "@id", "osm.id"])
+def test_geojson_style_identifier_with_special_characters(key):
+    """Assert #1782 is fixed"""
+    m = Map()
+    data = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {key: time},
+                "geometry": {"type": "Point", "coordinates": [0, 0]},
+            }
+            for time in ["10:00", "11:00", "12:00"]
+        ],
+    }
+    geojson = GeoJson(
+        data,
+        style_function=lambda x: {
+            "color": "red" if x["properties"][key] == "10:00" else "blue"
+        },
+    ).add_to(m)
+    rendered = m.get_root().render()
+    assert f"switch(feature.properties[{json.dumps(key)}])" in rendered
+    assert geojson.style_map == {
+        '{"color": "red"}': ["10:00"],
+        "default": '{"color": "blue"}',
+    }
 
 
 def test_geojson_empty_features_with_styling():

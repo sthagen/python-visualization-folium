@@ -6,7 +6,7 @@ Classes for drawing maps.
 import warnings
 from collections import OrderedDict, defaultdict
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Optional, Union, cast
+from typing import TYPE_CHECKING, Union, cast
 
 from branca.element import Element, Figure, Html, MacroElement
 
@@ -80,7 +80,7 @@ class Evented(Class):
 
     Adds the `on` and `once` methods for event handling capabilities.
 
-    See https://leafletjs.com/reference.html#evented for
+    See https://leafletjs.com/reference-1.9.4.html#evented for
     more in depth documentation. Please note that we have
     only added the `on(<Object> eventMap)` variant of this
     method using python keyword arguments.
@@ -116,7 +116,7 @@ class Layer(Evented):
 
     def __init__(
         self,
-        name: Optional[str] = None,
+        name: str | None = None,
         overlay: bool = False,
         control: bool = True,
         show: bool = True,
@@ -160,7 +160,7 @@ class FeatureGroup(Layer):
         Whether the layer will be shown on opening.
     **kwargs
         Additional (possibly inherited) options. See
-        https://leafletjs.com/reference.html#featuregroup
+        https://leafletjs.com/reference-1.9.4.html#featuregroup
 
     """
 
@@ -174,7 +174,7 @@ class FeatureGroup(Layer):
 
     def __init__(
         self,
-        name: Optional[str] = None,
+        name: str | None = None,
         overlay: bool = True,
         control: bool = True,
         show: bool = True,
@@ -211,7 +211,7 @@ class LayerGroup(Layer):
         Whether the layer will be shown on opening.
     **kwargs
         Additional (possibly inherited) options. See
-        https://leafletjs.com/reference.html#layergroup
+        https://leafletjs.com/reference-1.9.4.html#layergroup
 
     """
 
@@ -225,7 +225,7 @@ class LayerGroup(Layer):
 
     def __init__(
         self,
-        name: Optional[str] = None,
+        name: str | None = None,
         overlay: bool = True,
         control: bool = True,
         show: bool = True,
@@ -266,7 +266,7 @@ class LayerControl(MacroElement):
           to True to allow dragging the control around.
     **kwargs
         Additional (possibly inherited) options. See
-        https://leafletjs.com/reference.html#control-layers
+        https://leafletjs.com/reference-1.9.4.html#control-layers
 
     """
 
@@ -347,6 +347,8 @@ class Icon(MacroElement):
              'darkpurple', 'white', 'pink', 'lightblue', 'lightgreen',
              'gray', 'black', 'lightgray']
 
+        or a hex color code such as '#00A6A6'.
+
     icon_color : str, default 'white'
         The color of the drawing on the marker. You can use colors above,
         or an html color code.
@@ -377,25 +379,24 @@ class Icon(MacroElement):
         {% macro header(this, kwargs) %}
             {% if this.is_hex %}
             <style>
-                /* Dynamically generated CSS to replace the sprite image with a colored teardrop */
+                /* Replace the sprite image with a pin of the same size in the given color.
+                   Leaflet positions the marker with an inline transform, so the pin is a
+                   rotated pseudo-element behind the icon. */
                 .awesome-marker-icon-{{ this.color_name }} {
                     background-image: none;
-                    background-color: {{ this.color }};
-                    width: 35px;
-                    height: 35px;
-                    border-radius: 50% 50% 50% 0;
-                    transform: rotate(-45deg);
-                    margin-top: -15px;
-                    margin-left: -17px;
-                    border: 2px solid white;
-                    box-shadow: 2px 2px 4px rgba(0,0,0,0.3);
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
                 }
-                /* Counter-rotate the inner icon so it stands up straight */
-                .awesome-marker-icon-{{ this.color_name }} i {
-                    transform: rotate(45deg);
+                .awesome-marker-icon-{{ this.color_name }}::before {
+                    content: "";
+                    position: absolute;
+                    z-index: -1;
+                    left: 3px;
+                    top: 4px;
+                    width: 29px;
+                    height: 29px;
+                    background-color: {{ this.color }};
+                    border-radius: 50% 50% 50% 0;
+                    transform: scaleY(1.14) rotate(-45deg);
+                    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
                 }
             </style>
             {% endif %}
@@ -436,7 +437,9 @@ class Icon(MacroElement):
         self._name = "Icon"
 
         # 1. Determine if the input is a hex color
-        self.is_hex = color.startswith("#") and len(color) in (4, 7)
+        self.is_hex = (
+            isinstance(color, str) and color.startswith("#") and len(color) in (4, 7)
+        )
         self.color = color
 
         # 2. Strip the '#' for the CSS class name generation
@@ -506,8 +509,21 @@ class Marker(MacroElement):
     class SetIcon(MacroElement):
         """Set the icon of a marker after both are created."""
 
+        # Leaflet reuses the current <img> element when the new icon is also an
+        # image, and keeps its inline size and margins if the new icon does not
+        # set them. Clear them first, so an icon without `icon_size` keeps the
+        # natural size of its image instead of the size of the default icon.
         _template = Template("""
             {% macro script(this, kwargs) %}
+                {
+                    const element = {{ this.marker.get_name() }}.getElement();
+                    if (element) {
+                        element.style.width = "";
+                        element.style.height = "";
+                        element.style.marginLeft = "";
+                        element.style.marginTop = "";
+                    }
+                }
                 {{ this.marker.get_name() }}.setIcon({{ this.icon.get_name() }});
             {% endmacro %}
         """)
@@ -534,10 +550,10 @@ class Marker(MacroElement):
 
     def __init__(
         self,
-        location: Optional[Sequence[float]] = None,
+        location: Sequence[float] | None = None,
         popup: Union["Popup", str, None] = None,
         tooltip: Union["Tooltip", str, None] = None,
-        icon: Optional[Union[Icon, "CustomIcon", "DivIcon"]] = None,
+        icon: Union[Icon, "CustomIcon", "DivIcon"] | None = None,
         draggable: bool = False,
         **kwargs: TypeJsonValue,
     ):
@@ -633,9 +649,9 @@ class Popup(MacroElement):
 
     def __init__(
         self,
-        html: Union[str, Element, None] = None,
+        html: str | Element | None = None,
         parse_html: bool = False,
-        max_width: Union[str, int] = "100%",
+        max_width: str | int = "100%",
         show: bool = False,
         sticky: bool = False,
         lazy: bool = False,
@@ -700,7 +716,7 @@ class Tooltip(MacroElement):
         Whether the tooltip should follow the mouse.
     **kwargs
         These values will map directly to the Leaflet Options. More info
-        available here: https://leafletjs.com/reference.html#tooltip
+        available here: https://leafletjs.com/reference-1.9.4.html#tooltip
 
     """
 
@@ -718,14 +734,14 @@ class Tooltip(MacroElement):
     def __init__(
         self,
         text: str,
-        style: Optional[str] = None,
+        style: str | None = None,
         sticky: bool = True,
         **kwargs: TypeJsonValue,
     ):
         super().__init__()
         self._name = "Tooltip"
 
-        self.text = str(text)
+        self.text = escape_backticks(str(text))
 
         kwargs.update({"sticky": sticky})
         self.options = remove_empty(**kwargs)
@@ -771,10 +787,10 @@ class FitBounds(MacroElement):
     def __init__(
         self,
         bounds: TypeBounds,
-        padding_top_left: Optional[Sequence[float]] = None,
-        padding_bottom_right: Optional[Sequence[float]] = None,
-        padding: Optional[Sequence[float]] = None,
-        max_zoom: Optional[int] = None,
+        padding_top_left: Sequence[float] | None = None,
+        padding_bottom_right: Sequence[float] | None = None,
+        padding: Sequence[float] | None = None,
+        max_zoom: int | None = None,
     ):
         super().__init__()
         self._name = "FitBounds"
@@ -825,7 +841,7 @@ class FitOverlays(MacroElement):
     def __init__(
         self,
         padding: int = 0,
-        max_zoom: Optional[int] = None,
+        max_zoom: int | None = None,
         fly: bool = False,
         fit_on_map_load: bool = True,
     ):
@@ -853,7 +869,7 @@ class CustomPane(MacroElement):
         determine which map elements lie over/under it. The default
         (625) corresponds to between markers and tooltips. Default
         panes and z-indexes can be found at
-        https://leafletjs.com/reference.html#map-pane
+        https://leafletjs.com/reference-1.9.4.html#map-pane
     pointer_events: bool, default False
         Whether or not layers in the pane should interact with the
         cursor. Setting to False will prevent interfering with
@@ -874,7 +890,7 @@ class CustomPane(MacroElement):
     def __init__(
         self,
         name: str,
-        z_index: Union[int, str] = 625,
+        z_index: int | str = 625,
         pointer_events: bool = False,
     ):
         super().__init__()
